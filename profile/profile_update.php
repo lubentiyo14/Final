@@ -10,15 +10,20 @@ $alamat = $_POST['alamat'];
 $username = $_POST['username'];
 $password = $_POST['password'];
 
-// Update foto
 $photoName = null;
+
 if (!empty($_FILES['photo']['name'])) {
     $photoName = time() . "_" . $_FILES['photo']['name'];
-    $target = "../uploads/profile/" . $photoName;
-    move_uploaded_file($_FILES['photo']['tmp_name'], $target);
+
+    $uploadPath = __DIR__ . "/../uploads/profile/";
+
+    if (!is_dir($uploadPath)) {
+        mkdir($uploadPath, 0777, true);
+    }
+
+    move_uploaded_file($_FILES['photo']['tmp_name'], $uploadPath . $photoName);
 }
 
-// Query dynamic
 $sql = "UPDATE account SET 
             nama='$nama',
             no_hp='$no_hp',

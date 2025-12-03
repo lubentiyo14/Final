@@ -9,8 +9,13 @@ if (!isset($_SESSION['user_id'])) {
 }
 
 $id = $_SESSION['user_id'];
-$query = mysqli_query($connection, "SELECT * FROM account WHERE id='$id'");
-$user = mysqli_fetch_assoc($query);
+// Menggunakan Prepared Statement untuk keamanan
+$stmt_user = mysqli_prepare($connection, "SELECT * FROM account WHERE id=?");
+mysqli_stmt_bind_param($stmt_user, "i", $id);
+mysqli_stmt_execute($stmt_user);
+$query_user_result = mysqli_stmt_get_result($stmt_user);
+$user = mysqli_fetch_assoc($query_user_result);
+mysqli_stmt_close($stmt_user);
 
 // FILTER
 $search = $_GET['search'] ?? "";
@@ -20,24 +25,62 @@ $to = $_GET['to'] ?? "";
 // MAIN QUERY
 $sql = "SELECT * FROM orders WHERE 1";
 
+$params = [];
+$types = "";
+
 if ($search != "") {
-    $s = mysqli_real_escape_string($connection, $search);
-    $sql .= " AND (order_code LIKE '%$s%' OR service_type LIKE '%$s%' OR payment_status LIKE '%$s%')";
+    $s_safe = "%" . mysqli_real_escape_string($connection, $search) . "%";
+    $sql .= " AND (order_code LIKE ? OR service_type LIKE ? OR payment_status LIKE ?)";
+    $params[] = $s_safe;
+    $params[] = $s_safe;
+    $params[] = $s_safe;
+    $types .= "sss";
 }
 
 if ($from != "" && $to != "") {
-    $sql .= " AND DATE(created_at) BETWEEN '$from' AND '$to'";
+    $sql .= " AND DATE(created_at) BETWEEN ? AND ?";
+    $params[] = $from;
+    $params[] = $to;
+    $types .= "ss";
 }
 
 $sql .= " ORDER BY created_at DESC";
-$orders = mysqli_query($connection, $sql);
+
+$stmt_orders = mysqli_prepare($connection, $sql);
+if (!empty($params)) {
+    $bind_names = array_merge([$stmt_orders, $types], $params);
+    $refs = [];
+    foreach($bind_names as $key => $value) {
+        $refs[$key] = &$bind_names[$key];
+    }
+    call_user_func_array('mysqli_stmt_bind_param', $refs);
+}
+mysqli_stmt_execute($stmt_orders);
+$orders = mysqli_stmt_get_result($stmt_orders);
 
 // TOTAL INCOME
 $incomeQuery = "SELECT SUM(total_amount) AS total FROM orders WHERE payment_status='paid'";
+$income_params = [];
+$income_types = "";
 if ($from != "" && $to != "") {
-    $incomeQuery .= " AND DATE(created_at) BETWEEN '$from' AND '$to'";
+    $incomeQuery .= " AND DATE(created_at) BETWEEN ? AND ?";
+    $income_params[] = $from;
+    $income_params[] = $to;
+    $income_types .= "ss";
 }
-$income = mysqli_fetch_assoc(mysqli_query($connection, $incomeQuery))['total'] ?? 0;
+
+$stmt_income = mysqli_prepare($connection, $incomeQuery);
+if (!empty($income_params)) {
+    $bind_names = array_merge([$stmt_income, $income_types], $income_params);
+    $refs = [];
+    foreach($bind_names as $key => $value) {
+        $refs[$key] = &$bind_names[$key];
+    }
+    call_user_func_array('mysqli_stmt_bind_param', $refs);
+}
+mysqli_stmt_execute($stmt_income);
+$income = mysqli_fetch_assoc(mysqli_stmt_get_result($stmt_income))['total'] ?? 0;
+mysqli_stmt_close($stmt_income);
 
 // CHART DATA
 $chartQuery = "
@@ -58,94 +101,194 @@ while ($row = mysqli_fetch_assoc($chart)) {
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="UTF-8">
-<title>Order Statistics</title>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Order Statistics</title>
 
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
-<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600&display=swap" rel="stylesheet">
 
 <style>
-* { margin:0; padding:0; box-sizing:border-box; font-family:'Poppins',sans-serif; }
-body { display:flex; background:#f5f7ff; }
+/* --- BASE STYLES --- */
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+    font-family: 'Poppins', sans-serif;
+}
+body {
+    display: flex;
+    background: #f5f7ff;
+    min-height: 100vh;
+}
+/* Assuming .sidebar.php adds a sidebar */
+.main {
+    flex: 1;
+    padding: 20px;
+    overflow-y: auto;
+}
+h1 {
+    font-size: 24px;
+    font-weight: 600;
+    margin-bottom: 20px;
+    color: #222;
+}
 
-.main { flex:1; padding:30px 40px; overflow-y:auto; }
-h1 { font-size:24px; font-weight:600; margin-bottom:25px; color:#222; }
-
-/* CHART + INCOME SECTION */
+/* --- TOP SECTION (Chart + Income) --- */
 .top-stats {
-    display:flex;
-    gap:20px;
-    margin-bottom:25px;
+    display: flex;
+    gap: 20px;
+    margin-bottom: 20px;
+    flex-wrap: wrap; 
 }
 
 .chart-box {
-    width:1000px;
-    height:150px;
-    background:white;
-    padding:15px;
-    border-radius:15px;
-    box-shadow:0 2px 8px rgba(0,0,0,0.08);
+    flex: 1;
+    min-width: 300px;
+    background: white;
+    padding: 15px;
+    border-radius: 15px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+    height: 300px;
 }
 
 .income-card {
-    width:230px;
-    background:white;
-    padding:20px;
-    border-radius:15px;
-    text-align:center;
-    box-shadow:0 2px 8px rgba(0,0,0,0.08);
+    flex-basis: 220px;
+    background: white;
+    padding: 20px;
+    border-radius: 15px;
+    /* ====== PERUBAHAN UTAMA UNTUK CENTERING ====== */
+    display: flex;
+    flex-direction: column;
+    justify-content: center; /* Center Vertikal */
+    align-items: center; /* Center Horizontal */
+    /* ============================================ */
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
 }
-.income-card h3 { color:#007bff; font-size:16px; }
-.income-card p { font-size:28px; font-weight:600; margin-top:5px; }
+.income-card h3 {
+    color: #007bff;
+    font-size: 16px;
+    margin-bottom: 5px; /* Jarak antara judul dan nilai */
+}
+.income-card p {
+    font-size: 28px;
+    font-weight: 600;
+    margin-top: 5px;
+}
 
-/* FILTER */
+/* --- FILTER --- */
 .filter-card {
-    width:1250px;
-    display:flex;
-    gap:10px;
-    padding:15px;
-    background:white;
-    border-radius:15px;
-    margin-bottom:25px;
-    box-shadow:0 2px 8px rgba(0,0,0,0.08);
+    width: 100%;
+    display: flex;
+    flex-wrap: wrap; 
+    gap: 10px;
+    padding: 15px;
+    background: white;
+    border-radius: 15px;
+    margin-bottom: 25px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
 }
 
-.filter-card input {
-    padding:10px;
-    border-radius:10px;
-    border:1px solid #ccc;
+.filter-card input,
+.filter-card button {
+    padding: 10px;
+    border-radius: 10px;
+    border: 1px solid #ccc;
 }
 
 .filter-search {
-    width:1000px; /* 🔥 Search tidak terlalu panjang */
+    flex: 2;
+    min-width: 200px;
+}
+.filter-card input[type="date"] {
+    flex: 1;
+    min-width: 120px;
 }
 
 .filter-card button {
-    padding:10px 18px;
-    border:none;
-    background:#0066ff;
-    color:white;
-    border-radius:10px;
-    font-weight:600;
-    cursor:pointer;
+    flex-grow: 0;
+    padding: 10px 18px;
+    border: none;
+    background: #0066ff;
+    color: white;
+    font-weight: 600;
+    cursor: pointer;
 }
 
-/* TABLE */
+/* --- TABLE --- */
 .card {
-    background:white;
-    padding:20px;
-    border-radius:15px;
-    box-shadow:0 4px 12px rgba(0,0,0,0.05);
-    margin-bottom:20px;
+    background: white;
+    padding: 20px;
+    border-radius: 15px;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
+    margin-bottom: 20px;
+    overflow-x: auto; 
 }
 
-table { width:100%; border-collapse:collapse; }
-th, td { padding:12px; font-size:14px; border-bottom:1px solid #eee; }
-th { background:#eef4ff; color:#007bff; font-weight:600; }
+table {
+    width: 100%;
+    min-width: 600px;
+    border-collapse: collapse;
+}
+th,
+td {
+    padding: 12px;
+    font-size: 14px;
+    border-bottom: 1px solid #eee;
+    white-space: nowrap; 
+}
+th {
+    background: #eef4ff;
+    color: #007bff;
+    font-weight: 600;
+}
+.paid {
+    color: green;
+    font-weight: 600;
+}
+.unpaid {
+    color: red;
+    font-weight: 600;
+}
 
-.paid { color:green; font-weight:600; }
-.unpaid { color:red; font-weight:600; }
+/* --- MEDIA QUERIES (Small Screens) --- */
+@media (max-width: 768px) {
+    .main {
+        padding: 15px;
+    }
+    h1 {
+        font-size: 20px;
+        margin-bottom: 15px;
+    }
+    .top-stats {
+        flex-direction: column;
+    }
+    .chart-box,
+    .income-card {
+        width: 100%;
+        flex-basis: auto;
+    }
+    .chart-box {
+        height: 250px;
+    }
+
+    .filter-card {
+        gap: 8px;
+    }
+    .filter-search {
+        flex: 1 1 100%; 
+        order: 1; 
+    }
+    .filter-card input[type="date"] {
+        flex: 1 1 40%; 
+        order: 2;
+    }
+    .filter-card button {
+        flex: 1 1 100%; 
+        order: 3;
+    }
+}
 </style>
 </head>
 
@@ -154,7 +297,6 @@ th { background:#eef4ff; color:#007bff; font-weight:600; }
 <div class="main">
     <h1>Order Statistics</h1>
 
-    <!-- ==================== TOP SECTION ===================== -->
     <div class="top-stats">
         <div class="chart-box">
             <canvas id="incomeChart"></canvas>
@@ -166,7 +308,6 @@ th { background:#eef4ff; color:#007bff; font-weight:600; }
         </div>
     </div>
 
-    <!-- ==================== FILTER BOX ===================== -->
     <form class="filter-card" method="GET">
         <input type="date" name="from" value="<?= $from ?>">
         <input type="date" name="to" value="<?= $to ?>">
@@ -174,34 +315,37 @@ th { background:#eef4ff; color:#007bff; font-weight:600; }
         <button type="submit">Filter</button>
     </form>
 
-    <!-- ==================== TABLE ===================== -->
     <div class="card">
         <h3 style="color:#007bff; margin-bottom:15px;">Order List</h3>
 
         <table>
-            <tr>
-                <th>Order Code</th>
-                <th>Date</th>
-                <th>Service</th>
-                <th>Weight</th>
-                <th>Amount</th>
-                <th>Payment</th>
-            </tr>
-
-            <?php while($o = mysqli_fetch_assoc($orders)): ?>
-            <tr>
-                <td><?= $o['order_code'] ?></td>
-                <td><?= $o['created_at'] ?></td>
-                <td><?= $o['service_type'] ?></td>
-                <td><?= $o['weight'] ?> Kg</td>
-                <td>Rp <?= number_format($o['total_amount'],0,',','.') ?></td>
-                <td class="<?= $o['payment_status']=='paid'?'paid':'unpaid' ?>">
-                    <?= ucfirst($o['payment_status']) ?>
-                </td>
-            </tr>
-            <?php endwhile; ?>
+            <thead>
+                <tr>
+                    <th>Order Code</th>
+                    <th>Date</th>
+                    <th>Service</th>
+                    <th>Weight</th>
+                    <th>Amount</th>
+                    <th>Payment</th>
+                </tr>
+            </thead>
+            <tbody>
+                <?php while($o = mysqli_fetch_assoc($orders)): ?>
+                <tr>
+                    <td><?= $o['order_code'] ?></td>
+                    <td><?= date('Y-m-d', strtotime($o['created_at'])) ?></td>
+                    <td><?= $o['service_type'] ?></td>
+                    <td><?= $o['weight'] ?> Kg</td>
+                    <td>Rp <?= number_format($o['total_amount'],0,',','.') ?></td>
+                    <td class="<?= $o['payment_status']=='paid'?'paid':'unpaid' ?>">
+                        <?= ucfirst($o['payment_status']) ?>
+                    </td>
+                </tr>
+                <?php endwhile; ?>
+            </tbody>
         </table>
     </div>
+    <?php mysqli_stmt_close($stmt_orders); ?>
 
 </div>
 
@@ -217,14 +361,52 @@ new Chart(ctx, {
             data: <?= json_encode($values) ?>,
             borderWidth: 2,
             tension: 0.3,
-            fill: false
+            fill: false,
+            borderColor: '#007bff',
+            backgroundColor: 'rgba(0, 123, 255, 0.1)',
+            pointRadius: 3,
+            pointBackgroundColor: '#007bff'
         }]
     },
     options: {
-        plugins: { legend: { display:false }},
+        plugins: { 
+            legend: { display:false },
+            tooltip: {
+                callbacks: {
+                    label: function(context) {
+                        let label = context.dataset.label || '';
+                        if (label) {
+                            label += ': ';
+                        }
+                        if (context.parsed.y !== null) {
+                            label += 'Rp ' + context.parsed.y.toLocaleString('id-ID');
+                        }
+                        return label;
+                    }
+                }
+            }
+        },
         scales: {
-            x: { display:true, ticks:{ font:{ size:10 }}},
-            y: { display:true, ticks:{ font:{ size:10 }}}
+            x: { 
+                display:true, 
+                grid: { display: false },
+                ticks:{ font:{ size:10 }}
+            },
+            y: { 
+                display:true, 
+                ticks:{ 
+                    font:{ size:10 },
+                    callback: function(value, index, values) {
+                        if (value >= 1000000) {
+                            return (value/1000000).toLocaleString('id-ID') + ' Jt';
+                        }
+                        if (value >= 1000) {
+                            return (value/1000).toLocaleString('id-ID') + 'k';
+                        }
+                        return value.toLocaleString('id-ID');
+                    }
+                }
+            }
         },
         responsive: true,
         maintainAspectRatio: false

@@ -1,329 +1,254 @@
 <?php
-require_once "../connection.php";
 session_start();
+require_once "../connection.php";
 include "../sidebar.php";
 
-// Cek login & role admin
 if (!isset($_SESSION['user_id'])) {
     header("Location: ../login.php");
     exit;
 }
 
-// Ambil data user login
 $id = $_SESSION['user_id'];
-$userQuery = mysqli_query($connection, "SELECT * FROM account WHERE id='$id'");
-$user = mysqli_fetch_assoc($userQuery);
+$query = mysqli_query($connection, "SELECT * FROM account WHERE id='$id'");
+$user = mysqli_fetch_assoc($query);
 
-// Ambil semua order beserta nama customer (join ke tabel account)
-$query = "
-    SELECT o.*, a.nama AS customer_name 
-    FROM orders o 
-    JOIN account a ON o.account_id = a.id 
-    ORDER BY o.created_at DESC
+// FILTER
+$search = $_GET['search'] ?? "";
+$from = $_GET['from'] ?? "";
+$to = $_GET['to'] ?? "";
+
+// MAIN QUERY
+$sql = "SELECT * FROM orders WHERE 1";
+
+if ($search != "") {
+    $s = mysqli_real_escape_string($connection, $search);
+    $sql .= " AND (order_code LIKE '%$s%' OR service_type LIKE '%$s%' OR payment_status LIKE '%$s%')";
+}
+
+if ($from != "" && $to != "") {
+    $sql .= " AND DATE(created_at) BETWEEN '$from' AND '$to'";
+}
+
+$sql .= " ORDER BY created_at DESC";
+$orders = mysqli_query($connection, $sql);
+
+// TOTAL INCOME
+$incomeQuery = "SELECT SUM(total_amount) AS total FROM orders WHERE payment_status='paid'";
+if ($from != "" && $to != "") {
+    $incomeQuery .= " AND DATE(created_at) BETWEEN '$from' AND '$to'";
+}
+$income = mysqli_fetch_assoc(mysqli_query($connection, $incomeQuery))['total'] ?? 0;
+
+// CHART DATA
+$chartQuery = "
+    SELECT DATE(created_at) AS day, SUM(total_amount) AS total
+    FROM orders 
+    WHERE payment_status='paid'
+    GROUP BY DATE(created_at)
+    ORDER BY DATE(created_at)
 ";
-$result = mysqli_query($connection, $query);
-$orders = mysqli_fetch_all($result, MYSQLI_ASSOC);
+$chart = mysqli_query($connection, $chartQuery);
+$labels = [];
+$values = [];
+while ($row = mysqli_fetch_assoc($chart)) {
+    $labels[] = $row['day'];
+    $values[] = $row['total'];
+}
 ?>
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Order Management</title>
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/izitoast/dist/css/iziToast.min.css">
-  <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" />
-  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600&display=swap" rel="stylesheet" />
-  <style>
-    * { margin:0; padding:0; box-sizing:border-box; font-family:'Poppins',sans-serif; }
-    body { display:flex; height:100vh; background:#f5f7ff; }
-    .main { flex:1; padding:30px 40px; overflow-y:auto; }
-    .top-bar { display:flex; justify-content:space-between; align-items:center; margin-bottom:15px; }
-    .top-bar h1 { font-size:24px; font-weight:600; color:#222; }
+<meta charset="UTF-8">
+<title>Order Statistics</title>
 
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600&display=swap" rel="stylesheet">
 
-    .content {
-      background:white; border-radius:15px; box-shadow:0 4px 12px rgba(0,0,0,0.05);
-      padding:20px; overflow-x:auto;
-    }
-    table { width:100%; border-collapse:collapse; margin-top:15px; }
-    th, td { padding:14px; text-align:left; font-size:14px; }
-    th { background:#007bff; color:white; position:sticky; top:0; }
-    tr:nth-child(even){background:#f8f9ff;}
-    tr:hover{background:#eef4ff;}
-    .action-btn {
-      border:none; border-radius:8px; padding:8px 10px;
-      cursor:pointer; font-size:14px; transition:0.3s;
-    }
-    .edit { background:#ffc107; color:white; }
-    .delete { background:#dc3545; color:white; }
-    .edit:hover { background:#e0a800; }
-    .delete:hover { background:#c82333; }
+<style>
+* { margin:0; padding:0; box-sizing:border-box; font-family:'Poppins',sans-serif; }
+body { display:flex; background:#f5f7ff; }
 
-    .status {
-    padding: 6px 12px;
-    border-radius: 6px;
+.main { flex:1; padding:30px 40px; overflow-y:auto; }
+h1 { font-size:24px; font-weight:600; margin-bottom:25px; color:#222; }
+
+/* CHART + INCOME SECTION */
+.top-stats {
+    display:flex;
+    gap:20px;
+    margin-bottom:25px;
+}
+
+.chart-box {
+    width:1000px;
+    height:150px;
+    background:white;
+    padding:15px;
+    border-radius:15px;
+    box-shadow:0 2px 8px rgba(0,0,0,0.08);
+}
+
+.income-card {
+    width:230px;
+    background:white;
+    padding:20px;
+    border-radius:15px;
+    text-align:center;
+    box-shadow:0 2px 8px rgba(0,0,0,0.08);
+}
+.income-card h3 { color:#007bff; font-size:16px; }
+.income-card p { font-size:28px; font-weight:600; margin-top:5px; }
+
+/* FILTER MODIFIED */
+.filter-card {
+    width:1250px;
+    display:flex;
+    gap:10px;
+    padding:15px;
+    background:white;
+    border-radius:15px;
+    margin-bottom:25px;
+    box-shadow:0 2px 8px rgba(0,0,0,0.08);
+}
+
+.filter-group {
+    display: flex;
+    flex-direction: column; /* Input dan label disusun vertikal */
+    gap: 5px; /* Jarak antara label dan input */
+}
+
+.filter-group label {
     font-size: 12px;
-    font-weight: 600;
-    text-transform: capitalize;
-    display: inline-block;
-    }
-.status-select.pending {
-    background: #fff3cd;
-    color: #856404;
-}
-.status-select.process {
-    background: #cce5ff;
-    color: #004085;
-}
-.status-select.done {
-    background: #d4edda;
-    color: #155724;
-}
-.status-select.taken {
-    background:#6f42c1; color:white;
-}
-.status-select.cancelled {
-    background: #f8d7da;
-    color: #721c24;
+    font-weight: 500;
+    color: #555;
+    margin-bottom: -5px; /* Mengurangi jarak antara label dan input */
 }
 
+.filter-card input {
+    padding:10px;
+    border-radius:10px;
+    border:1px solid #ccc;
+}
 
-    .swal-popup { border-radius:15px !important; box-shadow:0 4px 12px rgba(0,0,0,0.05); padding:25px !important; }
-    .swal-confirm-btn {
-      background:#dc3545 !important; color:white !important;
-      border-radius:12px !important; padding:8px 20px !important; font-weight:600;
-    }
-    .swal-cancel-btn {
-      background:#6c757d !important; color:white !important;
-      border-radius:12px !important; padding:8px 20px !important; font-weight:600;
-    }
-    .header-h3{
-        display: flex;
-  justify-content: space-between;
-  align-items: center; /* biar sejajar vertikal juga */
-    }
-    .button-add{
-        display: flex;
-  justify-content: space-between;
-  align-items: center; /* biar sejajar vertikal juga */
-  gap: 20px;
-    }
-    .add-btn {
-      background: #59df00ff; color:white; border:none; padding:8px 16px;
-      border-radius:8px; font-weight:600; cursor:pointer;
-      display:flex; align-items:center; gap:8px; transition:0.3s;
-    }
-    .add-btn:hover { background: #0ead00ff; }
-    .edit-btn {
-      background: #ffd20aff; color:white; border:none; padding:8px 16px;
-      border-radius:8px; font-weight:600; cursor:pointer;
-      display:flex; align-items:center; gap:8px; transition:0.3s;
-    }
-    .edit-btn:hover { background: #c09300ff; }
-  </style>
+.filter-search {
+    width:1000px; /* 🔥 Search tidak terlalu panjang */
+    /* Tambahkan margin-top agar sejajar dengan input tanggal */
+    margin-top: auto; 
+}
+
+.filter-card button {
+    padding:10px 18px;
+    border:none;
+    background:#0066ff;
+    color:white;
+    border-radius:10px;
+    font-weight:600;
+    cursor:pointer;
+    /* Tambahkan margin-top agar sejajar */
+    margin-top: auto; 
+}
+
+/* TABLE */
+.card {
+    background:white;
+    padding:20px;
+    border-radius:15px;
+    box-shadow:0 4px 12px rgba(0,0,0,0.05);
+    margin-bottom:20px;
+}
+
+table { width:100%; border-collapse:collapse; }
+th, td { padding:12px; font-size:14px; border-bottom:1px solid #eee; }
+th { background:#eef4ff; color:#007bff; font-weight:600; }
+
+.paid { color:green; font-weight:600; }
+.unpaid { color:red; font-weight:600; }
+</style>
 </head>
+
 <body>
-<!-- Notifikasi -->
-<?php if (isset($_SESSION['info'])) : ?>
-  <script>
-    iziToast.<?= $_SESSION['info']['status'] === 'success' ? 'success' : 'error' ?>({
-      title: "<?= $_SESSION['info']['status'] === 'success' ? 'Sukses' : 'Gagal' ?>",
-      message: "<?= $_SESSION['info']['message'] ?>",
-      position: 'topCenter',
-      timeout: 5000
-    });
-  </script>
-  <?php unset($_SESSION['info']); ?>
-<?php endif; ?>
+
 <div class="main">
-  <div class="top-bar">
-    <h1>Order Management</h1>
-    <div class="user-info">
-      <span class="hi-text">Hi, <?= htmlspecialchars($user['nama']); ?></span>
+    <h1>Order Statistics</h1>
 
+    <div class="top-stats">
+        <div class="chart-box">
+            <canvas id="incomeChart"></canvas>
+        </div>
+
+        <div class="income-card">
+            <h3>Total Income</h3>
+            <p>Rp <?= number_format($income, 0, ',', '.') ?></p>
+        </div>
     </div>
-  </div>
 
-  <div class="content">
-    <div class="header-h3">
-        <h3>Daftar Order Laundry</h3>
-        <div class= "button-add">
-          <button class="add-btn" onclick="window.location.href='insert.php'">
-        <i class="fa-solid fa-plus"></i> New Order
-      </button>
-  </div>
-  </div>
+    <form class="filter-card" method="GET">
+        <div class="filter-group">
+            <label for="from">Dari</label>
+            <input type="date" name="from" id="from" value="<?= $from ?>">
+        </div>
+        <div class="filter-group">
+            <label for="to">Hingga</label>
+            <input type="date" name="to" id="to" value="<?= $to ?>">
+        </div>
+        <input type="text" name="search" class="filter-search" placeholder="Search..." value="<?= $search ?>">
+        <button type="submit">Filter</button>
+    </form>
 
-    <table>
-      <thead>
-        <tr>
-          <th>No</th>
-          <th>Kode Order</th>
-          <th>Customer</th>
-          <th>Layanan</th>
-          <th>Berat (Kg)</th>
-          <th>Total (Rp)</th>
-          <th>Status</th>
-          <th>Pembayaran</th>
-          <th>Metode</th>
-          <th>Diterima</th>
-          <th>Estimasi Selesai</th>
-          <th>Aksi</th>
-        </tr>
-      </thead>
-      <tbody>
-        <?php if (!empty($orders)): $no=1; foreach($orders as $o): ?>
-        <tr>
-          <td><?= $no++; ?></td>
-          <td><?= htmlspecialchars($o['order_code']); ?></td>
-          <td><?= htmlspecialchars($o['customer_name']); ?></td>
-          <td><?= ucfirst($o['service_type']); ?></td>
-          <td><?= number_format($o['weight'], 2); ?></td>
-          <td><?= number_format($o['total_amount'], 0, ',', '.'); ?></td>
-<td>
-  <?php 
-    $isUnpaid = ($o['payment_status'] === 'unpaid');
-    $disabled = $isUnpaid ? 'disabled' : '';
-    $styleDim = $isUnpaid ? 'opacity:0.5; cursor:not-allowed;' : '';
-  ?>
+    <div class="card">
+        <h3 style="color:#007bff; margin-bottom:15px;">Order List</h3>
 
-  <select 
-    class="status-select" 
-    data-id="<?= $o['id']; ?>" 
-    <?= $disabled; ?>
-    style="
-      padding:6px 10px; 
-      border-radius:8px; 
-      border:1px solid #ccc; 
-      font-size:13px;
-      <?= $styleDim; ?>
-    "
-  >
-    <option value="pending"   <?= $o['status']=='pending'?'selected':''; ?>>Pending</option>
-    <option value="process"   <?= $o['status']=='process'?'selected':''; ?>>Process</option>
-    <option value="done"      <?= $o['status']=='done'?'selected':''; ?>>Done</option>
-    <option value="taken"     <?= $o['status']=='taken'?'selected':''; ?>>Taken</option>
-    <option value="cancelled" <?= $o['status']=='cancelled'?'selected':''; ?>>Cancelled</option>
-  </select>
-</td>
+        <table>
+            <tr>
+                <th>Order Code</th>
+                <th>Date</th>
+                <th>Service</th>
+                <th>Weight</th>
+                <th>Amount</th>
+                <th>Payment</th>
+            </tr>
 
+            <?php while($o = mysqli_fetch_assoc($orders)): ?>
+            <tr>
+                <td><?= $o['order_code'] ?></td>
+                <td><?= $o['created_at'] ?></td>
+                <td><?= $o['service_type'] ?></td>
+                <td><?= $o['weight'] ?> Kg</td>
+                <td>Rp <?= number_format($o['total_amount'],0,',','.') ?></td>
+                <td class="<?= $o['payment_status']=='paid'?'paid':'unpaid' ?>">
+                    <?= ucfirst($o['payment_status']) ?>
+                </td>
+            </tr>
+            <?php endwhile; ?>
+        </table>
+    </div>
 
-          <td><?= ucfirst($o['payment_status']); ?></td>
-          <td><?= ucfirst($o['payment_method']); ?></td>
-          <td><?= htmlspecialchars($o['received_date']); ?></td>
-          <td><?= htmlspecialchars($o['due_date']); ?></td>
-          <td>
-            <button class="action-btn detail" data-id="<?= $o['id']; ?>"><i class="fa-solid fa-eye"></i></button>
-            <button class="action-btn edit" data-id="<?= $o['id']; ?>"><i class="fa-solid fa-pen"></i></button>
-            <button class="action-btn delete" data-id="<?= $o['id']; ?>"><i class="fa-solid fa-trash"></i></button>
-          </td>
-        </tr>
-        <?php endforeach; else: ?>
-        <tr><td colspan="12" style="text-align:center;color:#888;">Belum ada order.</td></tr>
-        <?php endif; ?>
-      </tbody>
-    </table>
-  </div>
 </div>
-<script src="https://cdn.jsdelivr.net/npm/izitoast/dist/js/iziToast.min.js"></script>
 
 <script>
-// Fungsi set warna dropdown berdasarkan value
-function applyStatusColor(select) {
-    const value = select.value;
+const ctx = document.getElementById('incomeChart').getContext('2d');
 
-    // Hapus semua class lama
-    select.classList.remove("pending", "process", "done", "taken", "cancelled");
-
-    // Tambahkan class sesuai value
-    select.classList.add(value);
-}
-
-// Set warna saat halaman pertama kali dibuka
-document.querySelectorAll(".status-select").forEach(select => {
-    applyStatusColor(select);
-});
-
-// Update warna ketika user mengganti status
-document.querySelectorAll(".status-select").forEach(select => {
-    select.addEventListener("change", function () {
-        applyStatusColor(this);
-
-        const id = this.dataset.id;
-        const status = this.value;
-
-        const formData = new FormData();
-        formData.append("id", id);
-        formData.append("status", status);
-
-        fetch("update_status.php", {
-            method: "POST",
-            body: formData
-        })
-        .then(res => res.json())
-        .then(res => {
-            iziToast[res.status]({
-                title: res.status === "success" ? "Sukses" : "Gagal",
-                message: res.message,
-                position: "topCenter",
-                timeout: 3000
-            });
-        })
-        .catch(() => {
-            iziToast.error({
-                title: "Error",
-                message: "Terjadi kesalahan pada server",
-                position: "topCenter"
-            });
-        });
-    });
-});
-</script>
-
-
-<script>
-document.querySelectorAll('.delete').forEach(btn => {
-  btn.addEventListener('click', function() {
-    const id = this.dataset.id;
-    Swal.fire({
-      title: '<span style="font-family:Poppins;font-weight:600;">Hapus Order?</span>',
-      html: '<span style="font-family:Poppins;">Order ini akan dihapus permanen.</span>',
-      icon: 'warning',
-      showCancelButton: true,
-      confirmButtonText: 'Ya, hapus!',
-      cancelButtonText: 'Batal',
-      background: '#ffffff',
-      color: '#333',
-      iconColor: '#dc3545',
-      customClass: {
-        confirmButton: 'swal-confirm-btn',
-        cancelButton: 'swal-cancel-btn',
-        popup: 'swal-popup'
-      },
-      buttonsStyling: false
-    }).then(result => {
-      if (result.isConfirmed) {
-        window.location.href = 'delete.php?id=' + id;
-      }
-    });
-  });
-});
-
-document.querySelectorAll('.edit').forEach(btn => {
-  btn.addEventListener('click', function() {
-    const id = this.dataset.id;
-    window.location.href = 'update.php?id=' + id;
-  });
-});
-</script>
-<script>
-document.querySelectorAll('.detail').forEach(btn => {
-  btn.addEventListener('click', function() {
-    const id = this.dataset.id;
-    window.location.href = '../details_order/index.php?id=' + id;
-  });
+new Chart(ctx, {
+    type: 'line',
+    data: {
+        labels: <?= json_encode($labels) ?>,
+        datasets: [{
+            label: "Income",
+            data: <?= json_encode($values) ?>,
+            borderWidth: 2,
+            tension: 0.3,
+            fill: false
+        }]
+    },
+    options: {
+        plugins: { legend: { display:false }},
+        scales: {
+            x: { display:true, ticks:{ font:{ size:10 }}},
+            y: { display:true, ticks:{ font:{ size:10 }}}
+        },
+        responsive: true,
+        maintainAspectRatio: false
+    }
 });
 </script>
 
