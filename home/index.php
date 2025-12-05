@@ -18,6 +18,42 @@ $user_q = mysqli_query($connection, "SELECT * FROM account WHERE id='{$user_id}'
 $user = mysqli_fetch_assoc($user_q);
 
 // ===============================
+//  ORDERS UNION
+// ===============================
+$ordersUnion = "
+(
+    SELECT 
+        id,
+        account_id,
+        order_code,
+        service_type,
+        weight,
+        total_amount,
+        status,
+        payment_status,
+        va_id,
+        created_at
+    FROM orders_offline
+
+    UNION ALL
+
+    SELECT 
+        id,
+        account_id,
+        order_code,
+        service_type,
+        weight,
+        total_amount,
+        status,
+        payment_status,
+        va_id,
+        created_at
+    FROM orders_online
+) AS orders_all
+";
+
+
+// ===============================
 //  FILTERS
 // ===============================
 $search = isset($_GET['search']) ? trim($_GET['search']) : '';
@@ -30,35 +66,45 @@ $hasFilter = false;
 //  BASIC STATS
 // ===============================
 $totalOrders = mysqli_fetch_assoc(
-    mysqli_query($connection, "SELECT COUNT(*) AS cnt FROM orders WHERE account_id='{$user_id}'")
+    mysqli_query($connection, 
+        "SELECT COUNT(*) AS cnt 
+         FROM $ordersUnion 
+         WHERE account_id='{$user_id}'"
+    )
 )['cnt'] ?? 0;
 
 $totalPaid = mysqli_fetch_assoc(
-    mysqli_query($connection, "SELECT IFNULL(SUM(total_amount),0) AS total 
-        FROM orders 
-        WHERE account_id='{$user_id}' AND payment_status='paid'")
+    mysqli_query($connection, 
+        "SELECT IFNULL(SUM(total_amount),0) AS total 
+         FROM $ordersUnion 
+         WHERE account_id='{$user_id}' 
+           AND payment_status='paid'"
+    )
 )['total'] ?? 0;
 
 $totalUnpaid = mysqli_fetch_assoc(
-    mysqli_query($connection, "SELECT IFNULL(SUM(total_amount),0) AS total 
-        FROM orders 
-        WHERE account_id='{$user_id}' AND payment_status='unpaid'")
+    mysqli_query($connection, 
+        "SELECT IFNULL(SUM(total_amount),0) AS total 
+         FROM $ordersUnion 
+         WHERE account_id='{$user_id}' 
+           AND payment_status='unpaid'"
+    )
 )['total'] ?? 0;
 
 // ===============================
 //  RECENT ORDERS (6 TERBARU)
 // ===============================
 $recentQ = mysqli_query($connection, 
-    "SELECT * FROM orders 
-     WHERE account_id='{$user_id}' 
-     ORDER BY created_at DESC 
+    "SELECT * FROM $ordersUnion
+     WHERE account_id='{$user_id}'
+     ORDER BY created_at DESC
      LIMIT 6"
 );
 
 // ===============================
 //  TABLE ORDERS (AUTO LIMIT 5 IF NO FILTER)
 // ===============================
-$sql = "SELECT * FROM orders WHERE account_id='{$user_id}'";
+$sql = "SELECT * FROM $ordersUnion WHERE account_id='{$user_id}'";
 
 // --- Search filter
 if ($search !== '') {
@@ -83,7 +129,6 @@ if ($from !== '' && $to !== '') {
 
 $sql .= " ORDER BY created_at DESC";
 
-// --- AUTO LIMIT 5 if NO filter
 if (!$hasFilter) {
     $sql .= " LIMIT 5";
 }
@@ -97,15 +142,16 @@ $chartLabels = [];
 $chartValues = [];
 
 for ($i = 13; $i >= 0; $i--) {
+
     $date = date('Y-m-d', strtotime("-{$i} days"));
     $chartLabels[] = $date;
 
     $q = mysqli_query($connection,
-        "SELECT IFNULL(SUM(total_amount),0) AS total 
-         FROM orders 
-         WHERE account_id='{$user_id}' 
-         AND payment_status='paid' 
-         AND DATE(created_at)='{$date}'"
+        "SELECT IFNULL(SUM(total_amount),0) AS total
+         FROM $ordersUnion
+         WHERE account_id='{$user_id}'
+           AND payment_status='paid'
+           AND DATE(created_at)='{$date}'"
     );
 
     $row = mysqli_fetch_assoc($q);
@@ -115,12 +161,11 @@ for ($i = 13; $i >= 0; $i--) {
 // ===============================
 //  FLASH MESSAGE
 // ===============================
-$flash = null;
-if (isset($_SESSION['info'])) {
-    $flash = $_SESSION['info'];
-    unset($_SESSION['info']);
-}
+$flash = $_SESSION['info'] ?? null;
+
+if ($flash) unset($_SESSION['info']);
 ?>
+
 
 
 <!doctype html>
@@ -286,7 +331,7 @@ th{background:var(--accent);color:#fff;position:sticky;top:0}
       <div>Add Order</div>
     </div>
 
-    <div class="action" onclick="location.href='profile.php'">
+    <div class="action" onclick="location.href='../profile/profile.php'">
       <i class="fa-solid fa-user-cog"></i>
       <div>Profile</div>
     </div>

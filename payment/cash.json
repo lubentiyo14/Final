@@ -1,0 +1,9 @@
+{
+    "cash_6928333d9156a": {
+        "order_id": 72,
+        "amount": 180000,
+        "status": "paid",
+        "payment_method": "cash",
+        "created_at": 1764242237
+    }
+}

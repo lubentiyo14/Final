@@ -2,7 +2,7 @@
 require_once "../connection.php";
 header('Content-Type: application/json');
 
-if (!isset($_POST['id']) || !isset($_POST['status'])) {
+if (!isset($_POST['id']) || !isset($_POST['status']) || !isset($_POST['source'])) {
     echo json_encode([
         "status" => "error",
         "message" => "Invalid request"
@@ -10,12 +10,18 @@ if (!isset($_POST['id']) || !isset($_POST['status'])) {
     exit;
 }
 
-$id = $_POST['id'];
+$id = intval($_POST['id']);
 $status = $_POST['status'];
+$source = $_POST['source'];
 
-$update = mysqli_query($connection, "UPDATE orders SET status='$status' WHERE id='$id'");
+// Tentukan tabel berdasarkan source
+$table = ($source === "offline") ? "orders_offline" : "orders_online";
 
-if ($update) {
+// Gunakan prepared statement agar aman
+$stmt = $connection->prepare("UPDATE $table SET status=? WHERE id=?");
+$stmt->bind_param("si", $status, $id);
+
+if ($stmt->execute()) {
     echo json_encode([
         "status" => "success",
         "message" => "Status berhasil diperbarui!"
@@ -26,3 +32,5 @@ if ($update) {
         "message" => "Gagal memperbarui status"
     ]);
 }
+
+$stmt->close();

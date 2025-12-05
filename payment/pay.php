@@ -1,5 +1,6 @@
 <?php
 // pay.php — Halaman utama pembayaran (generate QR ke pay_done.php?id=xxx&paid=1)
+require_once "../connection.php";
 
 $file = __DIR__ . '/data.json';
 if (!file_exists($file)) file_put_contents($file, '{}');

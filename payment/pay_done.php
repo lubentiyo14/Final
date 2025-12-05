@@ -54,13 +54,13 @@ if ($autoPay) {
     if (isset($data[$id]['order_id'])) {
       // Update berdasarkan order_id
       $order_id = intval($data[$id]['order_id']);
-      $query = "UPDATE orders SET payment_status='paid', updated_at=NOW() WHERE id=$order_id";
+      $query = "UPDATE orders_online SET payment_status='paid', updated_at=NOW() WHERE id=$order_id";
       mysqli_query($connection, $query);
 
     } elseif (isset($data[$id]['order_code'])) {
       // Update berdasarkan order_code
       $order_code = mysqli_real_escape_string($connection, $data[$id]['order_code']);
-      $query = "UPDATE orders SET payment_status='paid', updated_at=NOW() WHERE order_code='$order_code' LIMIT 1";
+      $query = "UPDATE orders_online SET payment_status='paid', updated_at=NOW() WHERE order_code='$order_code' LIMIT 1";
       mysqli_query($connection, $query);
     }
   } else {

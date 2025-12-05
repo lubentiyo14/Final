@@ -9,220 +9,193 @@ if (!isset($_SESSION['user_id'])) {
     exit;
 }
 
-$order_id = $_GET['id'];
+$order_id = $_GET['id'] ?? 0;
 
+// QUERY gabungan offline + online
 $orderQuery = mysqli_query($connection,
-    "SELECT o.*, a.nama, a.alamat, a.no_hp 
-    FROM orders o
-    JOIN account a ON o.account_id = a.id
-    WHERE o.id='$order_id'"
+    "(
+        SELECT 
+            o.id,
+            o.order_code,
+            o.va_id,
+            o.account_id,
+            o.created_at,
+            o.updated_at,
+            o.status,
+            o.payment_method,
+            o.payment_status,
+            o.order_detail AS detail_json,
+            o.total_amount AS total_price,
+            o.weight AS total_weight,
+            a.nama AS acc_nama,
+            a.alamat AS acc_alamat,
+            a.no_hp AS acc_hp,
+            o.customer_name,
+            o.customer_phone,
+            o.customer_address,
+            'online' AS source
+        FROM orders_online o
+        JOIN account a ON o.account_id = a.id
+        WHERE o.id = '$order_id'
+    )
+    UNION
+    (
+        SELECT 
+            o.id,
+            o.order_code,
+            o.va_id,
+            o.account_id,
+            o.created_at,
+            o.updated_at,
+            o.status,
+            o.payment_method,
+            o.payment_status,
+            o.order_detail AS detail_json,
+            o.total_amount AS total_price,
+            o.weight AS total_weight,
+            a.nama AS acc_nama,
+            a.alamat AS acc_alamat,
+            a.no_hp AS acc_hp,
+            o.customer_name,
+            o.customer_phone,
+            o.customer_address,
+            'offline' AS source
+        FROM orders_offline o
+        JOIN account a ON o.account_id = a.id
+        WHERE o.id = '$order_id'
+    )
+    LIMIT 1"
 );
+
 $order = mysqli_fetch_assoc($orderQuery);
 
-// Karena tidak ada tabel order_items
-$items = [
-    [
-        "service_type" => $order["service_type"],
-        "weight"       => $order["weight"],
-        "total_amount" => $order["total_amount"]
-    ]
-];
-?>
+if (!$order) {
+    die("<h2 style='color:red;margin:30px;'>Order tidak ditemukan!</h2>");
+}
 
+// Detail item (JSON)
+$items = json_decode($order['detail_json'], true);
+if (!is_array($items)) {
+    $items = [];
+}
+?>
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="UTF-8">
-<title>Detail Order</title>
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
-<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <meta charset="UTF-8">
+    <title>Order Detail</title>
+    <link href="https://cdn.jsdelivr.net/npm/tailwindcss@2.2.19/dist/tailwind.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600&display=swap" rel="stylesheet">
 
-<style>
-*{margin:0;padding:0;box-sizing:border-box;font-family:'Poppins',sans-serif;}
-body{display:flex;height:100vh;background:#f0f4ff;}
-
-/* SIDEBAR BIRU */
-.left-panel{
-    width:320px;
-    background:#3c8bff;
-    padding:40px 30px;
-    color:white;
-    display:flex;
-    flex-direction:column;
-    justify-content:space-between;
-}
-.left-panel h1{
-    font-size:40px;
-    font-weight:700;
-    line-height:45px;
-}
-.back-btn{
-    background:white;
-    color:#3c8bff;
-    padding:10px 18px;
-    border-radius:30px;
-    display:flex;
-    align-items:center;
-    gap:10px;
-    border:none;
-    cursor:pointer;
-    font-weight:600;
-}
-.back-btn i{font-size:18px;}
-
-/* RIGHT CONTENT */
-.right-panel{
-    flex:1;
-    padding:40px 50px;
-    overflow-y:auto;
-}
-
-/* GRID INFO CUSTOMER */
-.info-grid{
-    display:grid;
-    grid-template-columns:1fr 1fr;
-    gap:25px;
-    margin-bottom:20px;
-}
-.info-box label{
-    font-size:14px;
-    color:#555;
-}
-.info-box input{
-    width:100%;
-    padding:10px;
-    background:#f1f4ff;
-    border:none;
-    border-radius:8px;
-}
-
-/* TABEL ITEM */
-.table-box{
-    background:white;
-    padding:25px;
-    border-radius:15px;
-    box-shadow:0 4px 20px rgba(0,0,0,0.05);
-    margin-bottom:20px;
-}
-table{
-    width:100%;
-    border-collapse:collapse;
-}
-th{
-    background:#eef3ff;
-    padding:12px;
-    text-align:left;
-    font-size:14px;
-}
-td{
-    padding:12px;
-    font-size:14px;
-}
-tr:nth-child(even){background:#f9faff;}
-.item-icon{
-    width:35px;height:35px;background:#3c8bff;border-radius:8px;
-}
-
-/* NOTE */
-.note-box textarea{
-    width:100%;
-    height:120px;
-    border:none;
-    padding:15px;
-    background:#f1f4ff;
-    border-radius:10px;
-}
-
-/* TOTAL */
-.total-label{
-    font-size:22px;
-    font-weight:600;
-    color:#3c8bff;
-    text-align:right;
-}
-.total-amount{
-    font-size:40px;
-    font-weight:700;
-    text-align:right;
-    color:#3c8bff;
-    margin-top:-10px;
-}
-
-/* RESPONSIVE */
-@media(max-width:900px){
-    body{flex-direction:column;}
-    .left-panel{width:100%;height:auto;}
-}
-</style>
-
+    <style>
+        body {
+            display: flex;
+            background: #f3f4f6;
+        }
+        .content-wrapper {
+            padding: 20px;
+            min-height: 100vh;
+            justify-content: left;
+        }
+    </style>
 </head>
+
 <body>
 
-<!-- LEFT BLUE PANEL -->
-<div class="left-panel">
-    <h1>Product<br>Details</h1>
+<div class="content-wrapper">
 
-    <button class="back-btn" onclick="history.back()">
-        <i class="fa-solid fa-arrow-left"></i> Back
-    </button>
-</div>
+    <div class="max-w-5xl mx-auto bg-white shadow-xl rounded-2xl p-8">
 
-<!-- RIGHT PANEL -->
-<div class="right-panel">
+        <h1 class="text-3xl font-bold text-blue-600 mb-6">
+            Order Details #<?= htmlspecialchars($order['order_code']) ?>
+        </h1>
 
-    <!-- CUSTOMER INFO -->
-    <div class="info-grid">
-        <div class="info-box">
-            <label>Nama</label>
-            <input type="text" value="<?= $order['nama']; ?>" disabled>
+        <!-- GRID INFO -->
+        <div class="grid grid-cols-2 gap-6 mb-6">
+
+            <!-- CUSTOMER -->
+            <div class="p-5 bg-gray-50 rounded-xl border">
+                <h2 class="text-lg font-semibold text-gray-700">Customer Info</h2>
+                <p class="mt-2 text-gray-600"><b>Name:</b> <?= htmlspecialchars($order['customer_name']) ?></p>
+                <p class="text-gray-600"><b>Phone:</b> <?= htmlspecialchars($order['customer_phone']) ?></p>
+                <p class="text-gray-600"><b>Address:</b> <?= htmlspecialchars($order['customer_address']) ?></p>
+            </div>
+
+            <!-- ORDER -->
+            <div class="p-5 bg-gray-50 rounded-xl border">
+                <h2 class="text-lg font-semibold text-gray-700">Order Info</h2>
+                <p class="mt-2 text-gray-600"><b>ID:</b> <?= $order['id'] ?></p>
+                <p class="text-gray-600"><b>Created:</b> <?= $order['created_at'] ?></p>
+                <p class="text-gray-600">
+                    <b>Status:</b>
+                    <span class="font-semibold text-green-600"><?= htmlspecialchars($order['status']) ?></span>
+                </p>
+                <p class="text-gray-600"><b>Source:</b> <?= strtoupper($order['source']) ?></p>
+            </div>
+
         </div>
 
-        <div class="info-box">
-            <label>Alamat</label>
-            <input type="text" value="<?= $order['alamat']; ?>" disabled>
-        </div>
+        <!-- ITEMS TABLE -->
+        <h2 class="text-xl font-semibold text-gray-700 mb-3">Items</h2>
 
-        <div class="info-box">
-            <label>No Hp</label>
-            <input type="text" value="<?= $order['no_hp']; ?>" disabled>
-        </div>
-    </div>
-
-    <!-- TABEL PRODUK -->
-    <div class="table-box">
-        <table>
-            <thead>
+        <table class="w-full text-left border-collapse rounded-xl shadow overflow-hidden">
+            <thead class="bg-blue-600 text-white">
                 <tr>
-                    <th></th>
-                    <th>Service ID</th>
-                    <th>User ID</th>
-                    <th>Transaction Date</th>
-                    <th>Total Product</th>
+                    <th class="p-3">Item</th>
+                    <th class="p-3 text-center">Qty</th>
+                    <th class="p-3 text-center">Price</th>
+                    <th class="p-3 text-center">Subtotal</th>
                 </tr>
             </thead>
+
             <tbody>
+            <?php if (count($items)): ?>
                 <?php foreach ($items as $i): ?>
-                <tr>
-                    <td><div class="item-icon"></div></td>
-<td><?= $order['order_code']; ?></td>
-<td><?= $order['account_id']; ?></td>
-<td><?= $order['created_at']; ?></td>
-<td><?= $order['weight']; ?> Kg</td>
-                </tr>
+                    <tr class="border-b">
+                        <td class="p-3"><?= htmlspecialchars($i['item']) ?></td>
+                        <td class="p-3 text-center"><?= $i['qty'] ?></td>
+                        <td class="p-3 text-center">Rp <?= number_format($i['price'], 0, ',', '.') ?></td>
+                        <td class="p-3 text-center font-bold">
+                            Rp <?= number_format($i['subtotal'], 0, ',', '.') ?>
+                        </td>
+                    </tr>
                 <?php endforeach; ?>
+            <?php else: ?>
+                <tr>
+                    <td colspan="4" class="p-4 text-center text-gray-500">No items found.</td>
+                </tr>
+            <?php endif; ?>
             </tbody>
         </table>
-    </div>
 
-    <!-- NOTE -->
-    <div class="note-box">
-        <label>Note</label>
-        <textarea disabled><?= $order['note']; ?></textarea>
-    </div>
+        <!-- TOTAL BOX -->
+        <div class="mt-6 p-5 bg-gray-50 rounded-xl border text-right">
+            <p class="text-lg text-gray-700"><b>Total Weight:</b> <?= $order['total_weight'] ?> kg</p>
+            <p class="text-2xl font-bold text-blue-600">
+                Rp <?= number_format($order['total_price'], 0, ',', '.') ?>
+            </p>
+        </div>
 
-    <!-- TOTAL -->
-    <p class="total-label">Total</p>
-    <p class="total-amount">Rp <?= number_format($order['total_amount'],0,',','.'); ?></p>
+        <!-- PAYMENT -->
+        <div class="mt-8 p-6 bg-white border rounded-2xl shadow">
+            <h2 class="text-2xl font-semibold text-gray-800">Payment</h2>
+            <p class="text-gray-600 mt-2"><b>Method:</b> <?= htmlspecialchars($order['payment_method']) ?></p>
+            <p class="text-gray-600">
+                <b>Status:</b>
+                <span class="font-bold text-green-600"><?= htmlspecialchars($order['payment_status']) ?></span>
+            </p>
+
+            <?php if (!empty($order['va_id'])): ?>
+                <p class="text-gray-600"><b>VA ID:</b> <?= $order['va_id'] ?></p>
+            <?php endif; ?>
+
+            <a href="../list_order/index.php" class="mt-4 inline-block px-5 py-3 bg-blue-600 text-white rounded-xl hover:bg-blue-700">
+                Back to Orders
+            </a>
+        </div>
+
+    </div>
 
 </div>
 

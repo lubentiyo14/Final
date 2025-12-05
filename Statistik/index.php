@@ -12,17 +12,36 @@ $id = $_SESSION['user_id'];
 $query = mysqli_query($connection, "SELECT * FROM account WHERE id='$id'");
 $user = mysqli_fetch_assoc($query);
 
-// FILTER
+// ===================== FILTER ==========================
 $search = $_GET['search'] ?? "";
-$from = $_GET['from'] ?? "";
-$to = $_GET['to'] ?? "";
+$from   = $_GET['from'] ?? "";
+$to     = $_GET['to'] ?? "";
 
-// MAIN QUERY
-$sql = "SELECT * FROM orders WHERE 1";
+// ===================== MAIN TABLE QUERY ==========================
+$sql = "
+    SELECT * FROM (
+        SELECT 
+            order_code, created_at, service_type, weight, total_amount, payment_status
+        FROM orders_offline
+
+        UNION ALL
+
+        SELECT 
+            order_code, created_at, service_type, weight, total_amount, payment_status
+        FROM orders_online
+    ) AS all_orders
+    WHERE 1
+";
 
 if ($search != "") {
     $s = mysqli_real_escape_string($connection, $search);
-    $sql .= " AND (order_code LIKE '%$s%' OR service_type LIKE '%$s%' OR payment_status LIKE '%$s%')";
+    $sql .= "
+        AND (
+            order_code LIKE '%$s%' 
+            OR service_type LIKE '%$s%' 
+            OR payment_status LIKE '%$s%'
+        )
+    ";
 }
 
 if ($from != "" && $to != "") {
@@ -30,31 +49,80 @@ if ($from != "" && $to != "") {
 }
 
 $sql .= " ORDER BY created_at DESC";
+
 $orders = mysqli_query($connection, $sql);
 
-// TOTAL INCOME
-$incomeQuery = "SELECT SUM(total_amount) AS total FROM orders WHERE payment_status='paid'";
+// ===================== TOTAL INCOME ==========================
+$incomeQuery = "
+    SELECT SUM(total_amount) AS total
+    FROM (
+        SELECT total_amount, created_at, payment_status
+        FROM orders_offline
+        WHERE payment_status='paid'
+
+        UNION ALL
+
+        SELECT total_amount, created_at, payment_status
+        FROM orders_online
+        WHERE payment_status='paid'
+    ) AS all_orders
+    WHERE 1
+";
+
 if ($from != "" && $to != "") {
     $incomeQuery .= " AND DATE(created_at) BETWEEN '$from' AND '$to'";
 }
-$income = mysqli_fetch_assoc(mysqli_query($connection, $incomeQuery))['total'] ?? 0;
 
-// CHART DATA
+$incomeRow = mysqli_query($connection, $incomeQuery);
+$income = mysqli_fetch_assoc($incomeRow)['total'] ?? 0;
+
+// ===================== CHART QUERY (FULL FIX) ==========================
 $chartQuery = "
-    SELECT DATE(created_at) AS day, SUM(total_amount) AS total
-    FROM orders 
-    WHERE payment_status='paid'
-    GROUP BY DATE(created_at)
-    ORDER BY DATE(created_at)
+    SELECT day, SUM(total) AS total
+    FROM (
+        SELECT 
+            DATE(created_at) AS day, 
+            total_amount AS total,
+            payment_status
+        FROM orders_offline
+
+        UNION ALL
+
+        SELECT 
+            DATE(created_at) AS day, 
+            total_amount AS total,
+            payment_status
+        FROM orders_online
+    ) AS combined
+    WHERE payment_status = 'paid'
 ";
+
+if ($from != "" && $to != "") {
+    $chartQuery .= " AND day BETWEEN '$from' AND '$to'";
+}
+
+$chartQuery .= " GROUP BY day ORDER BY day ASC";
+
 $chart = mysqli_query($connection, $chartQuery);
+
+// ===================== DATA UNTUK CHART ==========================
 $labels = [];
 $values = [];
+
 while ($row = mysqli_fetch_assoc($chart)) {
     $labels[] = $row['day'];
     $values[] = $row['total'];
 }
+
+// Jika tidak ada data
+if (empty($labels)) {
+    $labels = ["No Data"];
+    $values = [0];
+}
+
 ?>
+
+
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -81,7 +149,7 @@ h1 { font-size:24px; font-weight:600; margin-bottom:25px; color:#222; }
 
 .chart-box {
     width:1000px;
-    height:150px;
+    height:200px; /* lebih aman */
     background:white;
     padding:15px;
     border-radius:15px;
@@ -157,7 +225,8 @@ th { background:#eef4ff; color:#007bff; font-weight:600; }
     <!-- ==================== TOP SECTION ===================== -->
     <div class="top-stats">
         <div class="chart-box">
-            <canvas id="incomeChart"></canvas>
+            <canvas id="incomeChart" style="height:150px !important;"></canvas>
+
         </div>
 
         <div class="income-card">
@@ -213,24 +282,26 @@ new Chart(ctx, {
     data: {
         labels: <?= json_encode($labels) ?>,
         datasets: [{
-            label: "Income",
+            label: "Total Income",
             data: <?= json_encode($values) ?>,
+            borderColor: "blue",
             borderWidth: 2,
+            pointRadius: 4,
             tension: 0.3,
             fill: false
         }]
     },
     options: {
-        plugins: { legend: { display:false }},
-        scales: {
-            x: { display:true, ticks:{ font:{ size:10 }}},
-            y: { display:true, ticks:{ font:{ size:10 }}}
-        },
         responsive: true,
-        maintainAspectRatio: false
+        maintainAspectRatio: false,
+        scales: {
+            x: { title: { display: true, text: "Date" }},
+            y: { title: { display: true, text: "Income" }}
+        }
     }
 });
 </script>
+
 
 </body>
 </html>
